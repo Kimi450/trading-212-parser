@@ -113,7 +113,7 @@ func (r *Record) GetYear() int {
 // I have a support ticket with Trading 212 to add this data
 // to the transaction history export
 func (r *Record) GetType() RecordType {
-	etf := []string{"VUSA", "VUAA"}
+	etf := []string{"VUSA", "VUAA", "VWCE", "EQAC"}
 
 	if slices.Contains(etf, r.Ticker) {
 		return ETF

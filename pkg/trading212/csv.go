@@ -5,8 +5,8 @@ package trading212
 import (
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"io"
-	"regexp"
 	"strings"
 	"time"
 
@@ -20,24 +20,35 @@ type Scanner struct {
 	Reader *csv.Reader
 	Head   []string
 	Row    []string
+	err    error
 }
 
-func NewScanner(o io.Reader) Scanner {
+func NewScanner(o io.Reader) (Scanner, error) {
 	csv_o := csv.NewReader(o)
 	header, err := csv_o.Read()
 	if err != nil {
-		return Scanner{}
+		return Scanner{}, merry.Errorf("failed to read csv header: %w", err)
 	}
-	return Scanner{Reader: csv_o, Head: header}
+	return Scanner{Reader: csv_o, Head: header}, nil
 }
 
+// Scan advances to the next row. It returns false at the end of the input or on
+// a read error; callers must check Err() afterwards to tell them apart.
 func (o *Scanner) Scan() bool {
 	row, err := o.Reader.Read()
 	if err != nil {
+		if !errors.Is(err, io.EOF) {
+			o.err = merry.Errorf("failed to read csv row: %w", err)
+		}
 		return false
 	}
 	o.Row = row
 	return true
+}
+
+// Err returns the first non-EOF error encountered by Scan.
+func (o *Scanner) Err() error {
+	return o.err
 }
 
 func (o *Scanner) toJson() string {
@@ -83,46 +94,35 @@ func (o *Scanner) ToRecord(log logr.Logger) (Record, error) {
 	record.ID = recordDto.ID
 	record.CurrencyCurrencyConversionFee = recordDto.CurrencyCurrencyConversionFee
 
-	parseFloatIgnoreEmptyString := func(value string) (decimal.Decimal, error) {
-		var out decimal.Decimal
-		if regexp.MustCompile(`^\d+(\.\d+)?$`).MatchString(value) {
-			out, err = decimal.NewFromString(value)
-			if err != nil {
-				return out, merry.Errorf("failed to parse float: %w", err)
-			}
-		}
-		return out, nil
-	}
-
-	record.NoOfShares, err = parseFloatIgnoreEmptyString(recordDto.NoOfShares)
+	record.NoOfShares, err = parseDecimal(recordDto.NoOfShares)
 	if err != nil {
 		return record, merry.Errorf("failed to parse float for record DTO 'NoOfShares': %w", err)
 	}
-	record.PriceShare, err = parseFloatIgnoreEmptyString(recordDto.PriceShare)
+	record.PriceShare, err = parseDecimal(recordDto.PriceShare)
 	if err != nil {
 		return record, merry.Errorf("failed to parse float for record DTO 'PriceShare': %w", err)
 	}
-	record.ExchangeRate, err = parseFloatIgnoreEmptyString(recordDto.ExchangeRate)
+	record.ExchangeRate, err = parseDecimal(recordDto.ExchangeRate)
 	if err != nil {
 		return record, merry.Errorf("failed to parse float for record DTO 'ExchangeRate': %w", err)
 	}
-	record.Result, err = parseFloatIgnoreEmptyString(recordDto.Result)
+	record.Result, err = parseDecimal(recordDto.Result)
 	if err != nil {
 		return record, merry.Errorf("failed to parse float for record DTO 'Result': %w", err)
 	}
-	record.Total, err = parseFloatIgnoreEmptyString(recordDto.Total)
+	record.Total, err = parseDecimal(recordDto.Total)
 	if err != nil {
 		return record, merry.Errorf("failed to parse float for record DTO 'Total': %w", err)
 	}
-	record.WithholdingTax, err = parseFloatIgnoreEmptyString(recordDto.WithholdingTax)
+	record.WithholdingTax, err = parseDecimal(recordDto.WithholdingTax)
 	if err != nil {
 		return record, merry.Errorf("failed to parse float for record DTO 'WithholdingTax': %w", err)
 	}
-	record.StampDutyReserveTax, err = parseFloatIgnoreEmptyString(recordDto.StampDutyReserveTax)
+	record.StampDutyReserveTax, err = parseDecimal(recordDto.StampDutyReserveTax)
 	if err != nil {
 		return record, merry.Errorf("failed to parse float for record DTO 'StampDutyReserveTax': %w", err)
 	}
-	record.CurrencyConversionFee, err = parseFloatIgnoreEmptyString(recordDto.CurrencyConversionFee)
+	record.CurrencyConversionFee, err = parseDecimal(recordDto.CurrencyConversionFee)
 	if err != nil {
 		return record, merry.Errorf("failed to parse float for record DTO 'CurrencyConversionFee': %w", err)
 	}
@@ -132,4 +132,17 @@ func (o *Scanner) ToRecord(log logr.Logger) (Record, error) {
 	}
 
 	return record, nil
+}
+
+// parseDecimal treats empty and "Not available" (Trading 212 uses it for the
+// exchange rate on dividend rows) as zero; anything else must be a valid decimal.
+func parseDecimal(value string) (decimal.Decimal, error) {
+	if value == "" || value == "Not available" {
+		return decimal.Zero, nil
+	}
+	out, err := decimal.NewFromString(value)
+	if err != nil {
+		return decimal.Zero, merry.Errorf("failed to parse decimal %q: %w", value, err)
+	}
+	return out, nil
 }

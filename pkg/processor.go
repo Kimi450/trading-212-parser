@@ -140,7 +140,10 @@ func processHistoryFile(log logr.Logger, bookkeeper trading212.BookKeeper,
 	defer file.Close()
 
 	// read csv values using csv.Reader
-	csvReader := trading212.NewScanner(file)
+	csvReader, err := trading212.NewScanner(file)
+	if err != nil {
+		return YearSummary{}, err
+	}
 	for csvReader.Scan() {
 		record, err := csvReader.ToRecord(log)
 		if err != nil {
@@ -157,6 +160,10 @@ func processHistoryFile(log logr.Logger, bookkeeper trading212.BookKeeper,
 				return YearSummary{}, err
 			}
 		}
+	}
+
+	if err := csvReader.Err(); err != nil {
+		return YearSummary{}, err
 	}
 
 	return YearSummary{

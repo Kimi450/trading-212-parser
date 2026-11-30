@@ -20,14 +20,14 @@ func TestProcessHistoryFileLIFO(t *testing.T) {
 		Year: 2024,
 		Path: "../test-data/testdata-lifo-only.csv",
 	}
-	saleAggregates, profitAggregates, lossAggregates, profits, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	summary, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
 
 	assert.NoError(t, err)
-	t.Log(profits.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(39), profits.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(56), saleAggregates.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(0), lossAggregates.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(39), profitAggregates.Overall)
+	t.Log(summary.Profits.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(39), summary.Profits.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(56), summary.SaleAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(0), summary.LossAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(39), summary.ProfitAggregates.Overall)
 
 }
 
@@ -40,14 +40,14 @@ func TestProcessHistoryFileFIFO(t *testing.T) {
 		Year: 2024,
 		Path: "../test-data/testdata-fifo-only.csv",
 	}
-	saleAggregates, profitAggregates, lossAggregates, profits, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	summary, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
 
 	assert.NoError(t, err)
-	t.Log(profits.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(42), profits.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(56), saleAggregates.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(0), lossAggregates.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(42), profitAggregates.Overall)
+	t.Log(summary.Profits.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(42), summary.Profits.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(56), summary.SaleAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(0), summary.LossAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(42), summary.ProfitAggregates.Overall)
 
 }
 
@@ -60,13 +60,13 @@ func TestProcessHistoryFileCurrency(t *testing.T) {
 		Year: 2024,
 		Path: "../test-data/testdata-currency.csv",
 	}
-	saleAggregates, profitAggregates, lossAggregates, profits, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	summary, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
 
 	assert.NoError(t, err)
-	assertEqualDecimals(t, decimal.NewFromFloat(24.07), profits.Overall)
-	assertEqualDecimals(t, decimal.NewFromFloat(32.1), saleAggregates.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(0), lossAggregates.Overall)
-	assertEqualDecimals(t, decimal.NewFromFloat(24.07), profitAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromFloat(24.07), summary.Profits.Overall)
+	assertEqualDecimals(t, decimal.NewFromFloat(32.1), summary.SaleAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(0), summary.LossAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromFloat(24.07), summary.ProfitAggregates.Overall)
 
 }
 
@@ -79,13 +79,13 @@ func TestProcessHistoryFileCurrencyOverride(t *testing.T) {
 		Year: 2024,
 		Path: "../test-data/testdata-currency-override.csv",
 	}
-	saleAggregates, profitAggregates, lossAggregates, profits, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	summary, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
 
 	assert.NoError(t, err)
-	assertEqualDecimals(t, decimal.NewFromFloat(22.7), profits.Overall)
-	assertEqualDecimals(t, decimal.NewFromFloat(32.1), saleAggregates.Overall)
-	assertEqualDecimals(t, decimal.NewFromInt(0), lossAggregates.Overall)
-	assertEqualDecimals(t, decimal.NewFromFloat(22.7), profitAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromFloat(22.7), summary.Profits.Overall)
+	assertEqualDecimals(t, decimal.NewFromFloat(32.1), summary.SaleAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(0), summary.LossAggregates.Overall)
+	assertEqualDecimals(t, decimal.NewFromFloat(22.7), summary.ProfitAggregates.Overall)
 
 }
 
@@ -133,7 +133,8 @@ func TestProcessAllHistoryFiles(t *testing.T) {
 		2025: decimal.NewFromInt(131),
 	}
 
-	summary := processAllHistoryFiles(log, []string{}, []string{}, configData)
+	summary, err := processAllHistoryFiles(log, []string{}, []string{}, configData)
+	assert.NoError(t, err)
 
 	for _, historyFile := range configData.HistoryFiles {
 		actualProfitValue := summary.ProfitsData[historyFile.Year].Overall
@@ -186,12 +187,12 @@ func TestProcessAllHistoryFiles(t *testing.T) {
 // 	saleAggregates, profitAggregates, lossAggregates, profits, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
 
 // 	assert.NoError(t, err)
-// 	t.Log(profits.Overall)
+// 	t.Log(summary.Profits.Overall)
 
-// 	assertEqualDecimals(t, decimal.NewFromInt(100), profits.Overall)
-// 	assertEqualDecimals(t, decimal.NewFromInt(1540), saleAggregates.Overall)
-// 	assertEqualDecimals(t, decimal.NewFromInt(-100), lossAggregates.Overall)
-// 	assertEqualDecimals(t, decimal.NewFromInt(-100), profitAggregates.Overall)
+// 	assertEqualDecimals(t, decimal.NewFromInt(100), summary.Profits.Overall)
+// 	assertEqualDecimals(t, decimal.NewFromInt(1540), summary.SaleAggregates.Overall)
+// 	assertEqualDecimals(t, decimal.NewFromInt(-100), summary.LossAggregates.Overall)
+// 	assertEqualDecimals(t, decimal.NewFromInt(-100), summary.ProfitAggregates.Overall)
 
 // }
 

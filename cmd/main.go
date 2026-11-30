@@ -115,5 +115,9 @@ func main() {
 		panic(fmt.Errorf("failed to validate args: %w", err))
 	}
 
-	pkg.Process(scriptArgs.LogBundleBaseDir, scriptArgs.LoggingLevel, scriptArgs.Config, scriptArgs.AllowTickers, scriptArgs.SkipTickers)
+	// main is the only place that terminates the process
+	if _, err = pkg.Process(scriptArgs.LogBundleBaseDir, scriptArgs.LoggingLevel, scriptArgs.Config, scriptArgs.AllowTickers, scriptArgs.SkipTickers); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
 }

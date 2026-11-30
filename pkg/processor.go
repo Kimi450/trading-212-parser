@@ -23,6 +23,14 @@ type Report struct {
 	ProfitAggregatesData map[int]trading212.StockSummary
 }
 
+// YearSummary holds the per-year results of processing one history file.
+type YearSummary struct {
+	SaleAggregates   trading212.StockSummary
+	ProfitAggregates trading212.StockSummary
+	LossAggregates   trading212.StockSummary
+	Profits          trading212.StockSummary
+}
+
 func getLog(logBundleBaseDir string, loggingLevel int) (logr.Logger, string, error) {
 	logBundleDir := path.Join(logBundleBaseDir,
 		config.GetDateTimePrefixForFile()+"-log-bundle")
@@ -43,14 +51,14 @@ func getLog(logBundleBaseDir string, loggingLevel int) (logr.Logger, string, err
 }
 
 func Process(logBundleBaseDir string, loggingLevel int,
-	configFilePath string, allowTickers, skipTickers []string) {
+	configFilePath string, allowTickers, skipTickers []string) (Report, error) {
 	var err error
 	log := logr.FromContextOrDiscard(context.TODO())
 	logBundleDir := ""
 	if logBundleBaseDir != "" {
 		log, logBundleDir, err = getLog(logBundleBaseDir, loggingLevel)
 		if err != nil {
-			panic(err)
+			return Report{}, err
 		}
 	}
 
@@ -64,14 +72,13 @@ func Process(logBundleBaseDir string, loggingLevel int,
 
 	configData, err := config.ParseConfigFile(configFilePath)
 	if err != nil {
-		log.Error(err, "failed to parse config")
-		os.Exit(1)
+		return Report{}, merry.Errorf("failed to parse config: %w", err)
 	}
 
-	_ = processAllHistoryFiles(log, allowTickers, skipTickers, *configData)
+	return processAllHistoryFiles(log, allowTickers, skipTickers, *configData)
 }
 
-func processAllHistoryFiles(log logr.Logger, allowTickers, skipTickers []string, configData config.Config) Report {
+func processAllHistoryFiles(log logr.Logger, allowTickers, skipTickers []string, configData config.Config) (Report, error) {
 	summary := Report{
 		ProfitsData:          make(map[int]trading212.StockSummary),
 		SaleAggregatesData:   make(map[int]trading212.StockSummary),
@@ -88,53 +95,47 @@ func processAllHistoryFiles(log logr.Logger, allowTickers, skipTickers []string,
 	for _, historyFile := range configData.HistoryFiles {
 		log.V(0).Info("processing file", "year", historyFile.Year, "path", historyFile.Path)
 
-		saleAggregates, profitAggregates, lossAggregates, profits, err := processHistoryFile(log, bookkeeper, historyFile, allowTickers, skipTickers)
+		yearSummary, err := processHistoryFile(log, bookkeeper, historyFile, allowTickers, skipTickers)
 		if err != nil {
-			log.Error(err, "failed to process file",
-				"year", historyFile.Year, "path", historyFile.Path)
-			os.Exit(1)
+			return summary, merry.Errorf("failed to process file (year %d, path %s): %w",
+				historyFile.Year, historyFile.Path, err)
 		}
 
 		log.V(0).Info("summary",
 			"year", historyFile.Year,
-			"profits", profits,
+			"profits", yearSummary.Profits,
 		)
 
 		log.V(0).Info("summary",
 			"year", historyFile.Year,
-			"sale aggregates", saleAggregates,
+			"sale aggregates", yearSummary.SaleAggregates,
 		)
 
 		log.V(0).Info("summary",
 			"year", historyFile.Year,
-			"loss aggregates", lossAggregates,
+			"loss aggregates", yearSummary.LossAggregates,
 		)
 
 		log.V(0).Info("summary",
 			"year", historyFile.Year,
-			"profit aggregates", profitAggregates,
+			"profit aggregates", yearSummary.ProfitAggregates,
 		)
 
-		summary.ProfitsData[historyFile.Year] = profits
-		summary.SaleAggregatesData[historyFile.Year] = saleAggregates
-		summary.LossAggregatesData[historyFile.Year] = lossAggregates
-		summary.ProfitAggregatesData[historyFile.Year] = profitAggregates
+		summary.ProfitsData[historyFile.Year] = yearSummary.Profits
+		summary.SaleAggregatesData[historyFile.Year] = yearSummary.SaleAggregates
+		summary.LossAggregatesData[historyFile.Year] = yearSummary.LossAggregates
+		summary.ProfitAggregatesData[historyFile.Year] = yearSummary.ProfitAggregates
 	}
-	return summary
+	return summary, nil
 }
 
 func processHistoryFile(log logr.Logger, bookkeeper trading212.BookKeeper,
 	historyFile config.HistoryFile,
-	allowTickers, skipTickers []string) (trading212.StockSummary,
-	trading212.StockSummary,
-	trading212.StockSummary,
-	trading212.StockSummary, error) {
+	allowTickers, skipTickers []string) (YearSummary, error) {
 
 	file, err := os.Open(historyFile.Path)
 	if err != nil {
-		return trading212.StockSummary{}, trading212.StockSummary{},
-			trading212.StockSummary{}, trading212.StockSummary{},
-			merry.Errorf("failed to open file: %w", err)
+		return YearSummary{}, merry.Errorf("failed to open file: %w", err)
 	}
 	defer file.Close()
 
@@ -143,9 +144,7 @@ func processHistoryFile(log logr.Logger, bookkeeper trading212.BookKeeper,
 	for csvReader.Scan() {
 		record, err := csvReader.ToRecord(log)
 		if err != nil {
-			return trading212.StockSummary{}, trading212.StockSummary{},
-				trading212.StockSummary{}, trading212.StockSummary{},
-				merry.Errorf("failed to process file: %w", err)
+			return YearSummary{}, merry.Errorf("failed to process file: %w", err)
 		}
 
 		if len(skipTickers) > 0 && valueInList(record.Ticker, skipTickers) {
@@ -155,18 +154,17 @@ func processHistoryFile(log logr.Logger, bookkeeper trading212.BookKeeper,
 		if len(allowTickers) == 0 || valueInList(record.Ticker, allowTickers) {
 			err = bookkeeper.FindOrCreateEntryAndProcess(log, record.Ticker, record)
 			if err != nil {
-				return trading212.StockSummary{}, trading212.StockSummary{},
-					trading212.StockSummary{}, trading212.StockSummary{},
-					err
+				return YearSummary{}, err
 			}
 		}
 	}
 
-	return bookkeeper.GetSaleAggregatesForYear(historyFile.Year),
-		bookkeeper.GetProfitAggregatesForYear(historyFile.Year),
-		bookkeeper.GetLossAggregatesForYear(historyFile.Year),
-		bookkeeper.GetProfitForYear(historyFile.Year),
-		nil
+	return YearSummary{
+		SaleAggregates:   bookkeeper.GetSaleAggregatesForYear(historyFile.Year),
+		ProfitAggregates: bookkeeper.GetProfitAggregatesForYear(historyFile.Year),
+		LossAggregates:   bookkeeper.GetLossAggregatesForYear(historyFile.Year),
+		Profits:          bookkeeper.GetProfitForYear(historyFile.Year),
+	}, nil
 }
 
 func valueInList(value string, list []string) bool {

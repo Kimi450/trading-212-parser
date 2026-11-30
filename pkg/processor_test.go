@@ -16,6 +16,9 @@ func TestProcessHistoryFileLIFO(t *testing.T) {
 
 	bookkeeper := trading212.NewBookkeeper()
 
+	// Expected-value arithmetic (from the fixture):
+	// profit should be 39
+
 	historyFile := config.HistoryFile{
 		Year: 2024,
 		Path: "../test-data/testdata-lifo-only.csv",
@@ -35,6 +38,9 @@ func TestProcessHistoryFileFIFO(t *testing.T) {
 	log := logr.FromContextOrDiscard(context.TODO())
 
 	bookkeeper := trading212.NewBookkeeper()
+
+	// Expected-value arithmetic (from the fixture):
+	// profit should be 42
 
 	historyFile := config.HistoryFile{
 		Year: 2024,
@@ -56,6 +62,11 @@ func TestProcessHistoryFileCurrency(t *testing.T) {
 
 	bookkeeper := trading212.NewBookkeeper()
 
+	// Expected-value arithmetic (from the fixture):
+	// (8*2/1.25-0.1) - (8*1/1.6+0.08)
+	// (2*10/2-0.3) - (2*1/1.6+0.02)
+	// (2*10/2-0.3) - (2*2/2.5+0.08)
+
 	historyFile := config.HistoryFile{
 		Year: 2024,
 		Path: "../test-data/testdata-currency.csv",
@@ -74,6 +85,11 @@ func TestProcessHistoryFileCurrencyOverride(t *testing.T) {
 	log := logr.FromContextOrDiscard(context.TODO())
 
 	bookkeeper := trading212.NewBookkeeper()
+
+	// Expected-value arithmetic (from the fixture):
+	// (8*2/1.25-0.1) - (8*1/1.25)
+	// (2*10/2-0.3) - (2*1/2)
+	// (2*10/2-0.3) - (2*2/2)
 
 	historyFile := config.HistoryFile{
 		Year: 2024,

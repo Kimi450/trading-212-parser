@@ -1,6 +1,6 @@
 package trading212
 
-import "reflect"
+import "slices"
 
 type RecordQueue interface {
 	Append(rec *Record)
@@ -32,16 +32,10 @@ func (q *RecordQueueStruct) Remove(index int) *Record {
 	return removed
 }
 
+// RemoveItem removes the given record by pointer identity, so identical-valued
+// lots (e.g. two equal buys) are not removed together.
 func (q *RecordQueueStruct) RemoveItem(record *Record) *Record {
-	newData := []*Record{}
-	for _, oldRecord := range q.data {
-		if reflect.DeepEqual(record, oldRecord) {
-			continue
-		}
-		newData = append(newData, oldRecord)
-	}
-
-	q.data = newData
+	q.data = slices.DeleteFunc(q.data, func(r *Record) bool { return r == record })
 	return record
 }
 

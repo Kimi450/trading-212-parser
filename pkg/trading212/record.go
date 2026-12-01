@@ -60,6 +60,10 @@ type Record struct {
 	ID                            string          `json:"ID"`
 	CurrencyConversionFee         decimal.Decimal `json:"Currency conversion fee"`
 	CurrencyCurrencyConversionFee string          `json:"Currency (Currency conversion fee)"`
+
+	// RestrictedLoss is the remaining bed-and-breakfast loss (positive) that
+	// may only offset gains on disposing of this lot's shares.
+	RestrictedLoss decimal.Decimal `json:"-"`
 }
 
 type RecordType string

@@ -49,6 +49,8 @@ For the calculation of gains:
         * Loss from `100 - 40 = 60` shares can be offset as general allowable loss against any other CGT
         * Loss from the `40` shares rebought can only be offset against the sale of these `40` shares
 
+How the parser applies the 4-week loss rule, with worked examples, is in [docs/bed-and-breakfast.md](docs/bed-and-breakfast.md).
+
 ChatGPT was used to help understand the above as well, for context:
 
 <details>

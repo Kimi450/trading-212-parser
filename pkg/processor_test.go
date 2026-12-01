@@ -23,7 +23,8 @@ func TestProcessHistoryFileLIFO(t *testing.T) {
 		Year: 2024,
 		Path: "../test-data/testdata-lifo-only.csv",
 	}
-	summary, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	summary := summarizeYear(bookkeeper, historyFile.Year)
 
 	assert.NoError(t, err)
 	t.Log(summary.Profits.Overall)
@@ -46,7 +47,8 @@ func TestProcessHistoryFileFIFO(t *testing.T) {
 		Year: 2024,
 		Path: "../test-data/testdata-fifo-only.csv",
 	}
-	summary, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	summary := summarizeYear(bookkeeper, historyFile.Year)
 
 	assert.NoError(t, err)
 	t.Log(summary.Profits.Overall)
@@ -71,7 +73,8 @@ func TestProcessHistoryFileCurrency(t *testing.T) {
 		Year: 2024,
 		Path: "../test-data/testdata-currency.csv",
 	}
-	summary, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	summary := summarizeYear(bookkeeper, historyFile.Year)
 
 	assert.NoError(t, err)
 	assertEqualDecimals(t, decimal.NewFromFloat(24.07), summary.Profits.Overall)
@@ -95,7 +98,8 @@ func TestProcessHistoryFileCurrencyOverride(t *testing.T) {
 		Year: 2024,
 		Path: "../test-data/testdata-currency-override.csv",
 	}
-	summary, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	summary := summarizeYear(bookkeeper, historyFile.Year)
 
 	assert.NoError(t, err)
 	assertEqualDecimals(t, decimal.NewFromFloat(22.7), summary.Profits.Overall)
@@ -191,26 +195,67 @@ func TestProcessAllHistoryFiles(t *testing.T) {
 	}
 }
 
-// func TestProcessHistoryFileWashSaleEasy(t *testing.T) {
-// 	log := logr.FromContextOrDiscard(context.TODO())
+// Expected values are worked through in docs/bed-and-breakfast.md.
+func TestProcessHistoryFileBedAndBreakfast(t *testing.T) {
+	tests := []struct {
+		name                                                   string
+		path                                                   string
+		profits, sales, profitAggs, lossAggs, restrictedLosses float64
+	}{
+		// loss of 100 restricted to the 10 rebought shares; it offsets their
+		// later gain of 90, the other 10 are forfeited
+		{"full rebuy", "../test-data/testdata-wash-sale.csv", 100, 1540, 190, -90, -100},
+		// second loss sale disposes of rebought shares, its own loss is then
+		// restricted to 5 of the next 10 rebought shares (lot split)
+		{"chained rebuys", "../test-data/testdata-wash-sale-complex.csv", 75, 1500, 175, -100, -125},
+		// sell 100 and rebuy 40: 40% of the loss is restricted, 60% stays general
+		{"partial rebuy", "../test-data/testdata-bed-and-breakfast-partial.csv", -80, 1280, 120, -200, -80},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			log := logr.FromContextOrDiscard(context.TODO())
+			bookkeeper := trading212.NewBookkeeper()
+			historyFile := config.HistoryFile{Year: 2024, Path: tt.path}
 
-// 	bookkeeper := trading212.NewBookkeeper()
+			err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+			summary := summarizeYear(bookkeeper, historyFile.Year)
 
-// 	historyFile := config.HistoryFile{
-// 		Year: 2024,
-// 		Path: "../test-data/testdata-wash-sale.csv",
-// 	}
-// 	saleAggregates, profitAggregates, lossAggregates, profits, err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+			assert.NoError(t, err)
+			assertEqualDecimals(t, decimal.NewFromFloat(tt.profits), summary.Profits.Overall)
+			assertEqualDecimals(t, decimal.NewFromFloat(tt.sales), summary.SaleAggregates.Overall)
+			assertEqualDecimals(t, decimal.NewFromFloat(tt.profitAggs), summary.ProfitAggregates.Overall)
+			assertEqualDecimals(t, decimal.NewFromFloat(tt.lossAggs), summary.LossAggregates.Overall)
+			assertEqualDecimals(t, decimal.NewFromFloat(tt.restrictedLosses), summary.RestrictedLosses.Overall)
+		})
+	}
+}
 
-// 	assert.NoError(t, err)
-// 	t.Log(summary.Profits.Overall)
+// A December loss is restricted by a January rebuy, so the earlier year's
+// figures must only be reported once the later file is processed.
+func TestProcessAllHistoryFilesBedAndBreakfastAcrossYears(t *testing.T) {
+	log := logr.FromContextOrDiscard(context.TODO())
+	configData := config.Config{
+		HistoryFiles: []config.HistoryFile{
+			{Year: 2025, Path: "../test-data/testdata-bed-and-breakfast-2025.csv"},
+			{Year: 2024, Path: "../test-data/testdata-bed-and-breakfast-2024.csv"},
+		},
+	}
 
-// 	assertEqualDecimals(t, decimal.NewFromInt(100), summary.Profits.Overall)
-// 	assertEqualDecimals(t, decimal.NewFromInt(1540), summary.SaleAggregates.Overall)
-// 	assertEqualDecimals(t, decimal.NewFromInt(-100), summary.LossAggregates.Overall)
-// 	assertEqualDecimals(t, decimal.NewFromInt(-100), summary.ProfitAggregates.Overall)
+	summary, err := processAllHistoryFiles(log, []string{}, []string{}, configData)
+	assert.NoError(t, err)
 
-// }
+	assertEqualDecimals(t, decimal.NewFromInt(0), summary.ProfitsData[2024].Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(400), summary.SaleAggregatesData[2024].Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(0), summary.LossAggregatesData[2024].Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(-100), summary.RestrictedLossesData[2024].Overall)
+
+	// gain of 150 on the rebought shares, reduced by the restricted 100
+	assertEqualDecimals(t, decimal.NewFromInt(50), summary.ProfitsData[2025].Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(600), summary.SaleAggregatesData[2025].Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(150), summary.ProfitAggregatesData[2025].Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(-100), summary.LossAggregatesData[2025].Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(0), summary.RestrictedLossesData[2025].Overall)
+}
 
 // makes the error message more readable
 func assertEqualDecimals(t *testing.T, expected, actual decimal.Decimal) {

@@ -1,0 +1,3 @@
+Action,Time (UTC),ISIN,Ticker,Name,No. of shares,Price / share,Currency (Price / share),Exchange rate,Result,Currency (Result),Total,Currency (Total),Withholding tax,Currency (Withholding tax),Stamp duty reserve tax,Currency (Stamp duty reserve tax),Notes,ID,Currency conversion fee,Currency (Currency conversion fee)
+buy,2024-11-01 10:00:00+00:00,,XYEAR,"Bed and Breakfast Co",10,50,EUR,1,,"EUR",500,"EUR",,,,,,TESTID,0,"EUR"
+sell,2024-12-20 10:00:00+00:00,,XYEAR,"Bed and Breakfast Co",10,40,EUR,1,,"EUR",400,"EUR",,,,,,TESTID,0,"EUR"

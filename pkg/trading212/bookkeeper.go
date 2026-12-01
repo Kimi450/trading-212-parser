@@ -12,6 +12,17 @@ type StockSummary struct {
 	ETF     decimal.Decimal
 }
 
+// add returns s with value added to the bucket of the given record type.
+func (s StockSummary) add(recordType RecordType, value decimal.Decimal) StockSummary {
+	switch recordType {
+	case Stock:
+		s.Stock = s.Stock.Add(value)
+	case ETF:
+		s.ETF = s.ETF.Add(value)
+	}
+	return s
+}
+
 type BookKeeperStruct struct {
 	book map[string]PurchaseHistory
 }
@@ -23,6 +34,7 @@ type BookKeeper interface {
 	GetSaleAggregatesForYear(year int) StockSummary
 	GetLossAggregatesForYear(year int) StockSummary
 	GetProfitAggregatesForYear(year int) StockSummary
+	GetRestrictedLossesForYear(year int) StockSummary
 }
 
 func (b *BookKeeperStruct) Get(key string) PurchaseHistory {
@@ -118,6 +130,20 @@ func (b *BookKeeperStruct) GetProfitAggregatesForYear(year int) StockSummary {
 	for _, ph := range b.book {
 		// get profit for each purchase history item for the year and sum it up
 		yearlySummary := ph.GetProfitAggregatesForYear(year)
+		summary.ETF = summary.ETF.Add(yearlySummary.ETF)
+		summary.Stock = summary.Stock.Add(yearlySummary.Stock)
+	}
+	summary.Overall = summary.Stock.Add(summary.ETF)
+	return summary
+}
+
+func (b *BookKeeperStruct) GetRestrictedLossesForYear(year int) StockSummary {
+	summary := StockSummary{
+		ETF:   decimal.NewFromInt(0),
+		Stock: decimal.NewFromInt(0),
+	}
+	for _, ph := range b.book {
+		yearlySummary := ph.GetRestrictedLossesForYear(year)
 		summary.ETF = summary.ETF.Add(yearlySummary.ETF)
 		summary.Stock = summary.Stock.Add(yearlySummary.Stock)
 	}

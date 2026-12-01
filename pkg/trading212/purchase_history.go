@@ -17,6 +17,7 @@ type PurchaseHistory interface {
 	GetSaleAggregatesForYear(year int) StockSummary
 	GetLossAggregatesForYear(year int) StockSummary
 	GetProfitAggregatesForYear(year int) StockSummary
+	GetRestrictedLossesForYear(year int) StockSummary
 }
 
 type PurchaseHistoryStruct struct {
@@ -25,6 +26,8 @@ type PurchaseHistoryStruct struct {
 	saleAggregates   map[int]StockSummary
 	lossAggregates   map[int]StockSummary
 	profitAggregates map[int]StockSummary
+	restrictedLosses map[int]StockSummary
+	pendingLosses    []*pendingLoss
 }
 
 func NewPurchaseHistory(recordQueue RecordQueue) PurchaseHistory {
@@ -34,6 +37,7 @@ func NewPurchaseHistory(recordQueue RecordQueue) PurchaseHistory {
 		saleAggregates:   make(map[int]StockSummary),
 		lossAggregates:   make(map[int]StockSummary),
 		profitAggregates: make(map[int]StockSummary),
+		restrictedLosses: make(map[int]StockSummary),
 	}
 }
 
@@ -57,6 +61,10 @@ func (q *PurchaseHistoryStruct) GetProfitAggregatesForYear(year int) StockSummar
 	return q.profitAggregates[year]
 }
 
+func (q *PurchaseHistoryStruct) GetRestrictedLossesForYear(year int) StockSummary {
+	return q.restrictedLosses[year]
+}
+
 func (q *PurchaseHistoryStruct) Process(log logr.Logger, newRecord *Record) error {
 	if !strings.Contains(newRecord.Action, "buy") && !strings.Contains(newRecord.Action, "sell") {
 		return nil
@@ -69,50 +77,33 @@ func (q *PurchaseHistoryStruct) Process(log logr.Logger, newRecord *Record) erro
 		"NoOfShares", fmt.Sprintf("%6s", newRecord.NoOfShares.StringFixed(2)),
 		"splitadjusted", fmt.Sprintf("%-5t", newRecord.SplitAdjusted.Done),
 	)
+	recordType := newRecord.GetType()
+	if recordType != Stock && recordType != ETF {
+		return merry.Errorf("invalid record type: %s", recordType)
+	}
+
 	if strings.Contains(newRecord.Action, "buy") {
-		q.recordQueue.Append(newRecord)
-	} else if strings.Contains(newRecord.Action, "sell") {
-		year := newRecord.GetYear()
-		sellPrice, profit, err := q.updateHistoryAndGetProfit(log, *newRecord)
-		if err != nil {
-			return merry.Errorf("failed to process new record: %w", err)
-		}
+		q.appendBuy(log, newRecord)
+		return nil
+	}
 
-		existingYearProfit := q.profits[year]
-		existingYearSaleAggregate := q.saleAggregates[year]
-		existingYearLossAggregate := q.lossAggregates[year]
-		existingYearProfitAggregate := q.profitAggregates[year]
+	year := newRecord.GetYear()
+	sellPrice, profit, usedRestrictedLoss, err := q.updateHistoryAndGetProfit(log, *newRecord)
+	if err != nil {
+		return merry.Errorf("failed to process new record: %w", err)
+	}
 
-		newRecordType := newRecord.GetType()
-		switch newRecordType {
-		case Stock:
-			existingYearProfit.Stock = existingYearProfit.Stock.Add(profit)
-			q.profits[year] = existingYearProfit
-			existingYearSaleAggregate.Stock = existingYearSaleAggregate.Stock.Add(sellPrice)
-			q.saleAggregates[year] = existingYearSaleAggregate
-			if profit.LessThan(decimal.NewFromInt(0)) {
-				existingYearLossAggregate.Stock = existingYearLossAggregate.Stock.Add(profit)
-				q.lossAggregates[year] = existingYearLossAggregate
-			} else {
-				existingYearProfitAggregate.Stock = existingYearProfitAggregate.Stock.Add(profit)
-				q.profitAggregates[year] = existingYearProfitAggregate
-			}
-		case ETF:
-			existingYearProfit.ETF = existingYearProfit.ETF.Add(profit)
-			q.profits[year] = existingYearProfit
-			existingYearSaleAggregate.ETF = existingYearSaleAggregate.ETF.Add(sellPrice)
-			q.saleAggregates[year] = existingYearSaleAggregate
-			if profit.LessThan(decimal.NewFromInt(0)) {
-				existingYearLossAggregate.ETF = existingYearLossAggregate.ETF.Add(profit)
-				q.lossAggregates[year] = existingYearLossAggregate
-			} else {
-				existingYearProfitAggregate.ETF = existingYearProfitAggregate.ETF.Add(profit)
-				q.profitAggregates[year] = existingYearProfitAggregate
-			}
-		default:
-			return merry.Errorf("invalid record type: %s", newRecordType)
-
-		}
+	q.profits[year] = q.profits[year].add(recordType, profit.Sub(usedRestrictedLoss))
+	q.saleAggregates[year] = q.saleAggregates[year].add(recordType, sellPrice)
+	if profit.IsNegative() {
+		q.lossAggregates[year] = q.lossAggregates[year].add(recordType, profit)
+		q.addPendingLoss(newRecord, recordType, profit.Neg())
+	} else {
+		q.profitAggregates[year] = q.profitAggregates[year].add(recordType, profit)
+	}
+	// restricted losses used against this gain are allowable losses of this year
+	if usedRestrictedLoss.IsPositive() {
+		q.lossAggregates[year] = q.lossAggregates[year].add(recordType, usedRestrictedLoss.Neg())
 	}
 
 	return nil
@@ -131,13 +122,13 @@ func TimeIsBetween(t, min, max time.Time) bool {
 // then this loss can only be offset against a gain on the sale of shares of
 // the same class which were purchased within 4 weeks of that sale.
 func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
-	log logr.Logger, sellRecord Record) (decimal.Decimal, decimal.Decimal, error) {
-	var buyPrice, sellPrice, profit, totalSale decimal.Decimal
+	log logr.Logger, sellRecord Record) (decimal.Decimal, decimal.Decimal, decimal.Decimal, error) {
+	var buyPrice, sellPrice, profit, totalSale, usedRestrictedLoss decimal.Decimal
 	var err error
 
 	for !sellRecord.NoOfShares.Equal(decimal.NewFromInt(0)) {
 		if q.recordQueue.Size() <= 0 {
-			return sellPrice, profit, merry.Errorf("not enough shares available to sell: %s", sellRecord.Ticker)
+			return sellPrice, profit, usedRestrictedLoss, merry.Errorf("not enough shares available to sell: %s", sellRecord.Ticker)
 		}
 
 		buyRecord := q.recordQueue.Peek(0)
@@ -170,7 +161,7 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 			buyPrice, err = buyRecord.GetActualPriceForQuantity(
 				sellRecord.NoOfShares, buyExchangeRateOverride, true)
 			if err != nil {
-				return sellPrice, profit, merry.Errorf("failed to get buy price for sell action: %w", err)
+				return sellPrice, profit, usedRestrictedLoss, merry.Errorf("failed to get buy price for sell action: %w", err)
 			}
 
 			logSellRecordShareCount := sellRecord.NoOfShares
@@ -178,7 +169,7 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 			sellPrice, err = sellRecord.GetActualPriceForQuantity(
 				sellRecord.NoOfShares, nil, false)
 			if err != nil {
-				return sellPrice, profit, merry.Errorf("failed to get sell price for sell action: %w", err)
+				return sellPrice, profit, usedRestrictedLoss, merry.Errorf("failed to get sell price for sell action: %w", err)
 			}
 
 			log.V(3).Info("sold buy record partially",
@@ -196,7 +187,7 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 			sellPrice, err = sellRecord.GetActualPriceForQuantity(
 				buyRecord.NoOfShares, nil, false)
 			if err != nil {
-				return sellPrice, profit, merry.Errorf("failed to get price for sell action: %w", err)
+				return sellPrice, profit, usedRestrictedLoss, merry.Errorf("failed to get price for sell action: %w", err)
 			}
 
 			// sell off all stocks in this "buy record" to get the "buy price" at market value
@@ -204,7 +195,7 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 			buyPrice, err = buyRecord.GetActualPriceForQuantity(
 				buyRecord.NoOfShares, buyExchangeRateOverride, true)
 			if err != nil {
-				return sellPrice, profit, merry.Errorf("failed to get price for sell action: %w", err)
+				return sellPrice, profit, usedRestrictedLoss, merry.Errorf("failed to get price for sell action: %w", err)
 			}
 
 			log.V(3).Info("sold buy record fully",
@@ -216,6 +207,7 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 		}
 		totalSale = totalSale.Add(sellPrice)
 		profit = profit.Add(sellPrice.Sub(buyPrice))
+		usedRestrictedLoss = usedRestrictedLoss.Add(buyRecord.useRestrictedLoss(sellPrice.Sub(buyPrice)))
 
 		log.V(2).Info("interim data",
 			"sale", totalSale.String(),
@@ -224,6 +216,12 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 
 		if buyRecord.NoOfShares.LessThanOrEqual(decimal.NewFromInt(0)) {
 			// get rid of record if it has no shares in it
+			if buyRecord.RestrictedLoss.IsPositive() {
+				log.V(1).Info("bed and breakfast: unused restricted loss forfeited",
+					"ticker", buyRecord.Ticker,
+					"lot", buyRecord.Time.String(),
+					"forfeited", buyRecord.RestrictedLoss.String())
+			}
 			q.recordQueue.RemoveItem(buyRecord)
 			log.V(2).Info("cleaning up empty buy record")
 		}
@@ -231,6 +229,7 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 
 	log.V(1).Info("transaction result data",
 		"sale", totalSale.String(),
-		"profit", profit.String())
-	return totalSale, profit, nil
+		"profit", profit.String(),
+		"usedRestrictedLoss", usedRestrictedLoss.String())
+	return totalSale, profit, usedRestrictedLoss, nil
 }

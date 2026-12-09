@@ -30,6 +30,16 @@ Matching is by ticker, as the parser's proxy for "shares of the same class".
 | `RestrictedLosses` | Losses from this year's sales that became restricted (negative) |
 | `SaleAggregates` | Sale proceeds |
 
+## Audit logs
+
+All lines start with `bed and breakfast:`.
+
+| Level | Events |
+|---|---|
+| `-v 1` | loss restricted to rebought shares; restricted loss offset against a gain; unused restricted loss forfeited |
+| `-v 2` | loss pending (with window end); pending loss left after a match; window closed (unmatched part stays a general loss); lot split; lot sold without a gain, restricted loss kept |
+| `-v 3` | each buy checked against pending losses; buy that precedes the loss sale; buy that carries no restriction |
+
 ## Decisions
 
 1. **Pool, not pro rata.** The whole remaining balance on a lot can offset any gain on that lot, because the statute ties the loss to "the shares so acquired" collectively. A pro rata split per share would give a different result: in the chained-rebuys example below, 2024 profit would be €100 instead of €75.

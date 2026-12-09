@@ -100,7 +100,7 @@ func (q *PurchaseHistoryStruct) Process(log logr.Logger, newRecord *Record) erro
 		q.profits[year] = q.profits[year].add(recordType, lot.profit.Sub(lot.usedRestrictedLoss))
 		if lot.profit.IsNegative() {
 			q.lossAggregates[year] = q.lossAggregates[year].add(recordType, lot.profit)
-			q.addPendingLoss(newRecord, recordType, lot.shares, lot.profit.Neg())
+			q.addPendingLoss(log, newRecord, recordType, lot.shares, lot.profit.Neg())
 		} else {
 			q.profitAggregates[year] = q.profitAggregates[year].add(recordType, lot.profit)
 		}
@@ -229,6 +229,7 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 		lotProfit := sellPrice.Sub(buyPrice)
 		profit = profit.Add(lotProfit)
 		lotUsed := buyRecord.useRestrictedLoss(lotProfit)
+		logRestrictedLossUse(log, buyRecord, lotProfit, lotUsed)
 		usedRestrictedLoss = usedRestrictedLoss.Add(lotUsed)
 		lots = append(lots, lotSale{shares: chunkShares, profit: lotProfit, usedRestrictedLoss: lotUsed})
 

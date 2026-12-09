@@ -29,7 +29,13 @@ type pendingLoss struct {
 }
 
 // addPendingLoss records the loss on shares sold out of one buy lot.
-func (q *PurchaseHistoryStruct) addPendingLoss(sell *Record, recordType RecordType, shares, loss decimal.Decimal) {
+func (q *PurchaseHistoryStruct) addPendingLoss(log logr.Logger, sell *Record, recordType RecordType, shares, loss decimal.Decimal) {
+	log.V(2).Info("bed and breakfast: loss pending, restricted if rebought in window",
+		"ticker", sell.Ticker,
+		"lossSale", sell.Time.String(),
+		"windowEnds", startOfDay(sell.Time).AddDate(0, 0, bedAndBreakfastDays).Format(time.DateOnly),
+		"shares", shares.String(),
+		"loss", loss.String())
 	q.pendingLosses = append(q.pendingLosses, &pendingLoss{
 		time:       sell.Time,
 		year:       sell.GetYear(),
@@ -44,8 +50,21 @@ func (q *PurchaseHistoryStruct) addPendingLoss(sell *Record, recordType RecordTy
 func (q *PurchaseHistoryStruct) appendBuy(log logr.Logger, buy *Record) {
 	// records arrive in time order, so losses older than 4 weeks can no longer be matched
 	q.pendingLosses = slices.DeleteFunc(q.pendingLosses, func(pl *pendingLoss) bool {
-		return !pl.shares.IsPositive() || startOfDay(buy.Time).After(startOfDay(pl.time).AddDate(0, 0, bedAndBreakfastDays))
+		expired := startOfDay(buy.Time).After(startOfDay(pl.time).AddDate(0, 0, bedAndBreakfastDays))
+		if expired && pl.shares.IsPositive() {
+			log.V(2).Info("bed and breakfast: window closed, unmatched part stays a general loss",
+				"ticker", buy.Ticker,
+				"lossSale", pl.time.String(),
+				"unmatchedShares", pl.shares.String(),
+				"generalLoss", pl.loss.String())
+		}
+		return !pl.shares.IsPositive() || expired
 	})
+	log.V(3).Info("bed and breakfast: checking buy against pending losses",
+		"ticker", buy.Ticker,
+		"rebuy", buy.Time.String(),
+		"shares", buy.NoOfShares.String(),
+		"pendingLosses", len(q.pendingLosses))
 
 	matched, restricted := decimal.Zero, decimal.Zero
 	for _, pl := range q.pendingLosses {
@@ -54,6 +73,10 @@ func (q *PurchaseHistoryStruct) appendBuy(log logr.Logger, buy *Record) {
 			break
 		}
 		if buy.Time.Before(pl.time) {
+			log.V(3).Info("bed and breakfast: buy precedes loss sale, not a rebuy",
+				"ticker", buy.Ticker,
+				"lossSale", pl.time.String(),
+				"buy", buy.Time.String())
 			continue
 		}
 
@@ -74,9 +97,17 @@ func (q *PurchaseHistoryStruct) appendBuy(log logr.Logger, buy *Record) {
 			"rebuy", buy.Time.String(),
 			"shares", shares.String(),
 			"restrictedLoss", amount.String())
+		log.V(2).Info("bed and breakfast: pending loss after match",
+			"ticker", buy.Ticker,
+			"lossSale", pl.time.String(),
+			"remainingShares", pl.shares.String(),
+			"remainingLoss", pl.loss.String(),
+			"lossYear", pl.year)
 	}
 
 	if matched.IsZero() {
+		log.V(3).Info("bed and breakfast: buy carries no restricted loss",
+			"ticker", buy.Ticker, "rebuy", buy.Time.String())
 		q.recordQueue.Append(buy)
 		return
 	}
@@ -90,6 +121,12 @@ func (q *PurchaseHistoryStruct) appendBuy(log logr.Logger, buy *Record) {
 	q.recordQueue.Append(buy)
 	if rest != nil {
 		q.recordQueue.Append(rest)
+		log.V(2).Info("bed and breakfast: lot split, only matched shares carry the restriction",
+			"ticker", buy.Ticker,
+			"rebuy", buy.Time.String(),
+			"restrictedShares", buy.NoOfShares.String(),
+			"restrictedLoss", restricted.String(),
+			"unrestrictedShares", rest.NoOfShares.String())
 	}
 }
 
@@ -124,4 +161,24 @@ func (r *Record) useRestrictedLoss(gain decimal.Decimal) decimal.Decimal {
 	used := decimal.Min(gain, r.RestrictedLoss)
 	r.RestrictedLoss = r.RestrictedLoss.Sub(used)
 	return used
+}
+
+// logRestrictedLossUse logs how a lot's restricted loss fared against the
+// result of selling shares out of it (after useRestrictedLoss ran).
+func logRestrictedLossUse(log logr.Logger, lot *Record, lotProfit, used decimal.Decimal) {
+	switch {
+	case used.IsPositive():
+		log.V(1).Info("bed and breakfast: restricted loss offset against gain on rebought shares",
+			"ticker", lot.Ticker,
+			"lot", lot.Time.String(),
+			"gain", lotProfit.String(),
+			"used", used.String(),
+			"balanceLeft", lot.RestrictedLoss.String())
+	case lot.RestrictedLoss.IsPositive():
+		log.V(2).Info("bed and breakfast: no gain on lot, restricted loss kept",
+			"ticker", lot.Ticker,
+			"lot", lot.Time.String(),
+			"result", lotProfit.String(),
+			"balance", lot.RestrictedLoss.String())
+	}
 }

@@ -133,7 +133,7 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 
 		buyRecord := q.recordQueue.Peek(0)
 		lastRecord := q.recordQueue.Peek(q.recordQueue.Size() - 1)
-		if TimeIsBetween(lastRecord.Time, sellRecord.Time.AddDate(0, 0, -7*4), sellRecord.Time) {
+		if TimeIsBetween(lastRecord.Time, startOfDay(sellRecord.Time).AddDate(0, 0, -bedAndBreakfastDays), sellRecord.Time) {
 			// Fits the bill for LIFO
 			buyRecord = lastRecord
 			log.V(2).Info("LIFO processing...",

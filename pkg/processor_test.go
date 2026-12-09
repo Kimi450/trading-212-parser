@@ -35,6 +35,20 @@ func TestProcessHistoryFileLIFO(t *testing.T) {
 
 }
 
+// 4 weeks are counted in days: a lot bought early on day 28 before the sale is still LIFO
+func TestProcessHistoryFileLIFODay28(t *testing.T) {
+	log := logr.FromContextOrDiscard(context.TODO())
+	bookkeeper := trading212.NewBookkeeper()
+	historyFile := config.HistoryFile{Year: 2024, Path: "../test-data/testdata-lifo-day28.csv"}
+
+	err := processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{})
+	summary := summarizeYear(bookkeeper, historyFile.Year)
+
+	assert.NoError(t, err)
+	// LIFO sells the 20-per-share lot: 300 - 200
+	assertEqualDecimals(t, decimal.NewFromInt(100), summary.Profits.Overall)
+}
+
 func TestProcessHistoryFileFIFO(t *testing.T) {
 	log := logr.FromContextOrDiscard(context.TODO())
 

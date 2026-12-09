@@ -1,6 +1,6 @@
 # Bed and breakfast rule
 
-How the parser applies the Irish CGT loss restriction for shares rebought within 4 weeks of a loss sale (TCA 1997 s.581(3)). The rule is quoted from Revenue in the [README](../README.md#explanation). This is a best-effort implementation, not tax advice.
+How the parser applies the Irish CGT loss restriction for shares rebought within 4 weeks of a loss sale (TCA 1997 s.581(3), statute text checked against the charteredaccountants.ie copy). The rule is quoted from Revenue in the [README](../README.md#explanation). This is a best-effort implementation, not tax advice.
 
 ## The rule
 
@@ -8,7 +8,7 @@ If you sell shares at a loss and buy shares of the same class within 4 weeks aft
 
 ## How the parser applies it
 
-- A sale at a loss stays pending for 4 weeks (28 days, bounds inclusive, the same window as the LIFO rule). Same-day rebuys after the sale count.
+- A sale at a loss stays pending for 4 weeks (28 days counted in calendar days, UTC, bounds inclusive, the same window as the LIFO rule). Same-day rebuys after the sale count: s.580 only sets FIFO and is subject to s.581, so there is no separate same-day rule.
 - A later buy of the same ticker inside that window is matched to pending losses, oldest first, share for share. The restricted amount is the loss in proportion to the matched shares.
 - The restricted amount moves out of the sale year's `Profits` and `LossAggregates` and is reported in that year's `RestrictedLosses`.
 - The matched shares carry the restricted amount as a balance. If a buy is only partly matched, the lot is split so only the matched shares carry it. The conversion fee is split in proportion.

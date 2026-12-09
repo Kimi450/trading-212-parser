@@ -88,25 +88,41 @@ func (q *PurchaseHistoryStruct) Process(log logr.Logger, newRecord *Record) erro
 	}
 
 	year := newRecord.GetYear()
-	sellPrice, profit, usedRestrictedLoss, err := q.updateHistoryAndGetProfit(log, *newRecord)
+	sale, err := q.updateHistoryAndGetProfit(log, *newRecord)
 	if err != nil {
 		return merry.Errorf("failed to process new record: %w", err)
 	}
 
-	q.profits[year] = q.profits[year].add(recordType, profit.Sub(usedRestrictedLoss))
-	q.saleAggregates[year] = q.saleAggregates[year].add(recordType, sellPrice)
-	if profit.IsNegative() {
-		q.lossAggregates[year] = q.lossAggregates[year].add(recordType, profit)
-		q.addPendingLoss(newRecord, recordType, profit.Neg())
-	} else {
-		q.profitAggregates[year] = q.profitAggregates[year].add(recordType, profit)
-	}
-	// restricted losses used against this gain are allowable losses of this year
-	if usedRestrictedLoss.IsPositive() {
-		q.lossAggregates[year] = q.lossAggregates[year].add(recordType, usedRestrictedLoss.Neg())
+	q.saleAggregates[year] = q.saleAggregates[year].add(recordType, sale.proceeds)
+	// each matched lot is its own disposal: gains and losses are not netted
+	// across lots, so a loss lot can be ring-fenced even if another lot gained
+	for _, lot := range sale.lots {
+		q.profits[year] = q.profits[year].add(recordType, lot.profit.Sub(lot.usedRestrictedLoss))
+		if lot.profit.IsNegative() {
+			q.lossAggregates[year] = q.lossAggregates[year].add(recordType, lot.profit)
+			q.addPendingLoss(newRecord, recordType, lot.shares, lot.profit.Neg())
+		} else {
+			q.profitAggregates[year] = q.profitAggregates[year].add(recordType, lot.profit)
+		}
+		// restricted losses used against this gain are allowable losses of this year
+		if lot.usedRestrictedLoss.IsPositive() {
+			q.lossAggregates[year] = q.lossAggregates[year].add(recordType, lot.usedRestrictedLoss.Neg())
+		}
 	}
 
 	return nil
+}
+
+// lotSale is the result of selling shares out of one buy lot.
+type lotSale struct {
+	shares             decimal.Decimal
+	profit             decimal.Decimal
+	usedRestrictedLoss decimal.Decimal
+}
+
+type saleResult struct {
+	proceeds decimal.Decimal
+	lots     []lotSale
 }
 
 func TimeIsBetween(t, min, max time.Time) bool {
@@ -122,13 +138,15 @@ func TimeIsBetween(t, min, max time.Time) bool {
 // then this loss can only be offset against a gain on the sale of shares of
 // the same class which were purchased within 4 weeks of that sale.
 func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
-	log logr.Logger, sellRecord Record) (decimal.Decimal, decimal.Decimal, decimal.Decimal, error) {
+	log logr.Logger, sellRecord Record) (saleResult, error) {
 	var buyPrice, sellPrice, profit, totalSale, usedRestrictedLoss decimal.Decimal
+	var chunkShares decimal.Decimal
+	var lots []lotSale
 	var err error
 
 	for !sellRecord.NoOfShares.Equal(decimal.NewFromInt(0)) {
 		if q.recordQueue.Size() <= 0 {
-			return sellPrice, profit, usedRestrictedLoss, merry.Errorf("not enough shares available to sell: %s", sellRecord.Ticker)
+			return saleResult{}, merry.Errorf("not enough shares available to sell: %s", sellRecord.Ticker)
 		}
 
 		buyRecord := q.recordQueue.Peek(0)
@@ -158,10 +176,11 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 			// more shares available than to sell
 
 			logBuyRecordShareCount := buyRecord.NoOfShares
+			chunkShares = sellRecord.NoOfShares
 			buyPrice, err = buyRecord.GetActualPriceForQuantity(
 				sellRecord.NoOfShares, buyExchangeRateOverride, true)
 			if err != nil {
-				return sellPrice, profit, usedRestrictedLoss, merry.Errorf("failed to get buy price for sell action: %w", err)
+				return saleResult{}, merry.Errorf("failed to get buy price for sell action: %w", err)
 			}
 
 			logSellRecordShareCount := sellRecord.NoOfShares
@@ -169,7 +188,7 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 			sellPrice, err = sellRecord.GetActualPriceForQuantity(
 				sellRecord.NoOfShares, nil, false)
 			if err != nil {
-				return sellPrice, profit, usedRestrictedLoss, merry.Errorf("failed to get sell price for sell action: %w", err)
+				return saleResult{}, merry.Errorf("failed to get sell price for sell action: %w", err)
 			}
 
 			log.V(3).Info("sold buy record partially",
@@ -187,15 +206,16 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 			sellPrice, err = sellRecord.GetActualPriceForQuantity(
 				buyRecord.NoOfShares, nil, false)
 			if err != nil {
-				return sellPrice, profit, usedRestrictedLoss, merry.Errorf("failed to get price for sell action: %w", err)
+				return saleResult{}, merry.Errorf("failed to get price for sell action: %w", err)
 			}
 
 			// sell off all stocks in this "buy record" to get the "buy price" at market value
 			logBuyRecordShareCount := buyRecord.NoOfShares
+			chunkShares = buyRecord.NoOfShares
 			buyPrice, err = buyRecord.GetActualPriceForQuantity(
 				buyRecord.NoOfShares, buyExchangeRateOverride, true)
 			if err != nil {
-				return sellPrice, profit, usedRestrictedLoss, merry.Errorf("failed to get price for sell action: %w", err)
+				return saleResult{}, merry.Errorf("failed to get price for sell action: %w", err)
 			}
 
 			log.V(3).Info("sold buy record fully",
@@ -206,8 +226,11 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 				"calculated sell record price", sellPrice.String())
 		}
 		totalSale = totalSale.Add(sellPrice)
-		profit = profit.Add(sellPrice.Sub(buyPrice))
-		usedRestrictedLoss = usedRestrictedLoss.Add(buyRecord.useRestrictedLoss(sellPrice.Sub(buyPrice)))
+		lotProfit := sellPrice.Sub(buyPrice)
+		profit = profit.Add(lotProfit)
+		lotUsed := buyRecord.useRestrictedLoss(lotProfit)
+		usedRestrictedLoss = usedRestrictedLoss.Add(lotUsed)
+		lots = append(lots, lotSale{shares: chunkShares, profit: lotProfit, usedRestrictedLoss: lotUsed})
 
 		log.V(2).Info("interim data",
 			"sale", totalSale.String(),
@@ -231,5 +254,5 @@ func (q *PurchaseHistoryStruct) updateHistoryAndGetProfit(
 		"sale", totalSale.String(),
 		"profit", profit.String(),
 		"usedRestrictedLoss", usedRestrictedLoss.String())
-	return totalSale, profit, usedRestrictedLoss, nil
+	return saleResult{proceeds: totalSale, lots: lots}, nil
 }

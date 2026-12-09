@@ -230,6 +230,9 @@ func TestProcessHistoryFileBedAndBreakfast(t *testing.T) {
 		// window is counted in days: a rebuy late on day 28 is restricted, day 29 is not
 		{"rebuy late on day 28", "../test-data/testdata-bed-and-breakfast-day28.csv", 0, 940, 90, -90, -100},
 		{"rebuy on day 29", "../test-data/testdata-bed-and-breakfast-day29.csv", -10, 940, 90, -100, 0},
+		// one sale hits a gain lot (+100) and a loss lot (-100); the loss lot is
+		// restricted by the rebuy even though the sale nets to 0
+		{"mixed lots in one sale", "../test-data/testdata-bed-and-breakfast-mixed-lots.csv", 100, 800, 100, 0, -100},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

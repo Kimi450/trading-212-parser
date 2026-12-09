@@ -28,12 +28,13 @@ type pendingLoss struct {
 	loss       decimal.Decimal // positive loss on those unmatched shares
 }
 
-func (q *PurchaseHistoryStruct) addPendingLoss(sell *Record, recordType RecordType, loss decimal.Decimal) {
+// addPendingLoss records the loss on shares sold out of one buy lot.
+func (q *PurchaseHistoryStruct) addPendingLoss(sell *Record, recordType RecordType, shares, loss decimal.Decimal) {
 	q.pendingLosses = append(q.pendingLosses, &pendingLoss{
 		time:       sell.Time,
 		year:       sell.GetYear(),
 		recordType: recordType,
-		shares:     sell.NoOfShares,
+		shares:     shares,
 		loss:       loss,
 	})
 }

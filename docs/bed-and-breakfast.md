@@ -8,7 +8,8 @@ If you sell shares at a loss and buy shares of the same class within 4 weeks aft
 
 ## How the parser applies it
 
-- A sale at a loss stays pending for 4 weeks (28 days counted in calendar days, UTC, bounds inclusive, the same window as the LIFO rule). Same-day rebuys after the sale count: s.580 only sets FIFO and is subject to s.581, so there is no separate same-day rule.
+- Each buy lot a sale is matched to (FIFO/LIFO) is a separate disposal. Gains and losses are not netted across lots, so a loss lot is pending and can be restricted even if the same sale also gained on another lot.
+- A lot sold at a loss stays pending for 4 weeks (28 days counted in calendar days, UTC, bounds inclusive, the same window as the LIFO rule). Same-day rebuys after the sale count: s.580 only sets FIFO and is subject to s.581, so there is no separate same-day rule.
 - A later buy of the same ticker inside that window is matched to pending losses, oldest first, share for share. The restricted amount is the loss in proportion to the matched shares.
 - The restricted amount moves out of the sale year's `Profits` and `LossAggregates` and is reported in that year's `RestrictedLosses`.
 - The matched shares carry the restricted amount as a balance. If a buy is only partly matched, the lot is split so only the matched shares carry it. The conversion fee is split in proportion.
@@ -24,8 +25,8 @@ Matching is by ticker, as the parser's proxy for "shares of the same class".
 | Field | Meaning |
 |---|---|
 | `Profits` | Net chargeable gain: gains minus allowable losses |
-| `ProfitAggregates` | Gross gains on sales made at a gain |
-| `LossAggregates` | Allowable losses: general losses plus restricted losses used against gains this year |
+| `ProfitAggregates` | Gross gains on lots sold at a gain |
+| `LossAggregates` | Allowable losses: losses on lots sold at a loss plus restricted losses used against gains this year |
 | `RestrictedLosses` | Losses from this year's sales that became restricted (negative) |
 | `SaleAggregates` | Sale proceeds |
 
@@ -63,6 +64,12 @@ These are the test fixtures used by `TestProcessHistoryFileBedAndBreakfast` and 
 - Sell 100 for a loss of 200. Rebuy 40, so 40% of the loss (80) is restricted and 120 stays a general loss.
 - Sell the 40 for a gain of 120, of which 80 is offset.
 - Result: `Profits` −80, `ProfitAggregates` 120, `LossAggregates` −200, `RestrictedLosses` −80.
+
+**Mixed lots in one sale** (`testdata-bed-and-breakfast-mixed-lots.csv`)
+
+- Buy 10 at 50 and 10 at 30. Sell all 20 at 40: the first lot loses 100 and the second gains 100, so the sale nets to 0.
+- Rebuy 20 at 40 four days later. The loss of 100 is restricted even though the sale netted to 0.
+- Result: `Profits` 100, `ProfitAggregates` 100, `LossAggregates` 0, `RestrictedLosses` −100.
 
 **Across years** (`testdata-bed-and-breakfast-2024.csv`, `testdata-bed-and-breakfast-2025.csv`)
 

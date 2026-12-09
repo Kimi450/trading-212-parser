@@ -1,0 +1,5 @@
+Action,Time (UTC),ISIN,Ticker,Name,No. of shares,Price / share,Currency (Price / share),Exchange rate,Result,Currency (Result),Total,Currency (Total),Withholding tax,Currency (Withholding tax),Stamp duty reserve tax,Currency (Stamp duty reserve tax),Notes,ID,Currency conversion fee,Currency (Currency conversion fee)
+buy,2024-01-01 10:00:00+00:00,,NET,"Net Co",10,50,EUR,1,,"EUR",500,"EUR",,,,,,TESTID,0,"EUR"
+buy,2024-02-01 10:00:00+00:00,,NET,"Net Co",10,30,EUR,1,,"EUR",300,"EUR",,,,,,TESTID,0,"EUR"
+sell,2024-03-01 10:00:00+00:00,,NET,"Net Co",20,40,EUR,1,,"EUR",800,"EUR",,,,,,TESTID,0,"EUR"
+buy,2024-03-05 10:00:00+00:00,,NET,"Net Co",20,40,EUR,1,,"EUR",800,"EUR",,,,,,TESTID,0,"EUR"

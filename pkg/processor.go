@@ -96,14 +96,22 @@ func processAllHistoryFiles(log logr.Logger, allowTickers, skipTickers []string,
 		return cmp.Compare(first.Year, second.Year)
 	})
 
+	var records []trading212.Record
 	for _, historyFile := range configData.HistoryFiles {
 		log.V(0).Info("processing file", "year", historyFile.Year, "path", historyFile.Path)
 
-		err := processHistoryFile(log, bookkeeper, historyFile, allowTickers, skipTickers)
+		fileRecords, err := readHistoryFile(log, historyFile, allowTickers, skipTickers)
 		if err != nil {
-			return summary, merry.Errorf("failed to process file (year %d, path %s): %w",
+			return summary, merry.Errorf("failed to read file (year %d, path %s): %w",
 				historyFile.Year, historyFile.Path, err)
 		}
+		records = append(records, fileRecords...)
+	}
+
+	// all files are merged before processing so rows need not be in time order,
+	// within or across files
+	if err := processRecords(log, bookkeeper, records); err != nil {
+		return summary, err
 	}
 
 	// summarize only after all files: a rebuy early in one year can restrict
@@ -159,40 +167,59 @@ func processHistoryFile(log logr.Logger, bookkeeper trading212.BookKeeper,
 	historyFile config.HistoryFile,
 	allowTickers, skipTickers []string) error {
 
-	file, err := os.Open(historyFile.Path)
-	if err != nil {
-		return merry.Errorf("failed to open file: %w", err)
-	}
-	defer file.Close()
-
-	// read csv values using csv.Reader
-	csvReader, err := trading212.NewScanner(file)
+	records, err := readHistoryFile(log, historyFile, allowTickers, skipTickers)
 	if err != nil {
 		return err
 	}
+	return processRecords(log, bookkeeper, records)
+}
+
+// processRecords processes records in time order. The sort is stable, so rows
+// with equal times keep their input order.
+func processRecords(log logr.Logger, bookkeeper trading212.BookKeeper, records []trading212.Record) error {
+	slices.SortStableFunc(records, func(a, b trading212.Record) int {
+		return a.Time.Compare(b.Time)
+	})
+	for _, record := range records {
+		if err := bookkeeper.FindOrCreateEntryAndProcess(log, record.Ticker, record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readHistoryFile returns the file's records that pass the ticker filters, in file order.
+func readHistoryFile(log logr.Logger, historyFile config.HistoryFile,
+	allowTickers, skipTickers []string) ([]trading212.Record, error) {
+
+	file, err := os.Open(historyFile.Path)
+	if err != nil {
+		return nil, merry.Errorf("failed to open file: %w", err)
+	}
+	defer file.Close()
+
+	csvReader, err := trading212.NewScanner(file)
+	if err != nil {
+		return nil, err
+	}
+	var records []trading212.Record
 	for csvReader.Scan() {
 		record, err := csvReader.ToRecord(log)
 		if err != nil {
-			return merry.Errorf("failed to process file: %w", err)
+			return nil, merry.Errorf("failed to process file: %w", err)
 		}
 
 		if len(skipTickers) > 0 && valueInList(record.Ticker, skipTickers) {
 			continue
 		}
-
 		if len(allowTickers) == 0 || valueInList(record.Ticker, allowTickers) {
-			err = bookkeeper.FindOrCreateEntryAndProcess(log, record.Ticker, record)
-			if err != nil {
-				return err
-			}
+			records = append(records, record)
 		}
 	}
-
 	if err := csvReader.Err(); err != nil {
-		return err
+		return nil, err
 	}
-
-	return nil
+	return records, nil
 }
 
 func valueInList(value string, list []string) bool {

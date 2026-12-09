@@ -73,7 +73,7 @@ These are the test fixtures used by `TestProcessHistoryFileBedAndBreakfast` and 
 ## Limitations
 
 - **Late-period losses can change.** A loss sale in the last 4 weeks of the exported data can still become restricted once later trades are exported, so re-run when newer data is available. For example, the January to November figure for the 15 December payment can change if a December buy restricts a November loss.
-- **File order matters.** Rows are processed in file order. Trading 212 exports are in time order, so this holds as long as manually added rows are inserted in order.
+- **Equal timestamps.** Rows are sorted by time before processing, so input order does not matter, except that rows with identical times keep their input order. A sale listed before its same-second buy would fail with "not enough shares".
 - **Reports wait for all files.** Year summaries are built only after all history files are processed, because a rebuy in January can restrict a loss from December.
 
 ## Implementation plan

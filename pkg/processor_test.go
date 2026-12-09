@@ -2,6 +2,9 @@ package pkg
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -272,6 +275,62 @@ func TestProcessAllHistoryFilesBedAndBreakfastAcrossYears(t *testing.T) {
 	assertEqualDecimals(t, decimal.NewFromInt(150), summary.ProfitAggregatesData[2025].Overall)
 	assertEqualDecimals(t, decimal.NewFromInt(-100), summary.LossAggregatesData[2025].Overall)
 	assertEqualDecimals(t, decimal.NewFromInt(0), summary.RestrictedLossesData[2025].Overall)
+}
+
+// writes a copy of the csv with its data rows in reverse order
+func reversedCopy(t *testing.T, path string) string {
+	data, err := os.ReadFile(path)
+	assert.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	out := []string{lines[0]}
+	for i := len(lines) - 1; i > 0; i-- {
+		out = append(out, lines[i])
+	}
+	reversed := filepath.Join(t.TempDir(), filepath.Base(path))
+	assert.NoError(t, os.WriteFile(reversed, []byte(strings.Join(out, "\n")+"\n"), 0o600))
+	return reversed
+}
+
+// rows in reverse time order must give the same results as chronological rows
+func TestProcessHistoryFileUnorderedRows(t *testing.T) {
+	paths := []string{
+		"../test-data/testdata-lifo-only.csv",
+		"../test-data/testdata-fifo-only.csv",
+		"../test-data/testdata-wash-sale.csv",
+		"../test-data/testdata-wash-sale-complex.csv",
+		"../test-data/testdata-bed-and-breakfast-partial.csv",
+		"../test-data/testdata-bed-and-breakfast-day28.csv",
+		"../test-data/testdata-lifo-day28.csv",
+	}
+	for _, path := range paths {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			log := logr.FromContextOrDiscard(context.TODO())
+			summaries := make([]YearSummary, 2)
+			for i, p := range []string{path, reversedCopy(t, path)} {
+				bookkeeper := trading212.NewBookkeeper()
+				historyFile := config.HistoryFile{Year: 2024, Path: p}
+				assert.NoError(t, processHistoryFile(log, bookkeeper, historyFile, []string{}, []string{}))
+				summaries[i] = summarizeYear(bookkeeper, historyFile.Year)
+			}
+			assert.Equal(t, summaries[0], summaries[1])
+		})
+	}
+}
+
+// a loss in one file restricted by a rebuy in the next, with both files reversed
+func TestProcessAllHistoryFilesUnorderedRows(t *testing.T) {
+	log := logr.FromContextOrDiscard(context.TODO())
+	configData := config.Config{
+		HistoryFiles: []config.HistoryFile{
+			{Year: 2024, Path: reversedCopy(t, "../test-data/testdata-bed-and-breakfast-2024.csv")},
+			{Year: 2025, Path: reversedCopy(t, "../test-data/testdata-bed-and-breakfast-2025.csv")},
+		},
+	}
+
+	summary, err := processAllHistoryFiles(log, []string{}, []string{}, configData)
+	assert.NoError(t, err)
+	assertEqualDecimals(t, decimal.NewFromInt(-100), summary.RestrictedLossesData[2024].Overall)
+	assertEqualDecimals(t, decimal.NewFromInt(50), summary.ProfitsData[2025].Overall)
 }
 
 // makes the error message more readable

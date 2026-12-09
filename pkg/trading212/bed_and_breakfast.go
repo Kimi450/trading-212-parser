@@ -12,6 +12,13 @@ import (
 
 const bedAndBreakfastDays = 7 * 4
 
+// startOfDay drops the time of day: the 4 weeks of s.581 are counted in days,
+// so a rebuy late on day 28 is still inside the window.
+func startOfDay(t time.Time) time.Time {
+	y, m, d := t.UTC().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
 // pendingLoss is a loss sale whose loss can still be restricted by a rebuy.
 type pendingLoss struct {
 	time       time.Time
@@ -36,7 +43,7 @@ func (q *PurchaseHistoryStruct) addPendingLoss(sell *Record, recordType RecordTy
 func (q *PurchaseHistoryStruct) appendBuy(log logr.Logger, buy *Record) {
 	// records arrive in time order, so losses older than 4 weeks can no longer be matched
 	q.pendingLosses = slices.DeleteFunc(q.pendingLosses, func(pl *pendingLoss) bool {
-		return !pl.shares.IsPositive() || buy.Time.After(pl.time.AddDate(0, 0, bedAndBreakfastDays))
+		return !pl.shares.IsPositive() || startOfDay(buy.Time).After(startOfDay(pl.time).AddDate(0, 0, bedAndBreakfastDays))
 	})
 
 	matched, restricted := decimal.Zero, decimal.Zero

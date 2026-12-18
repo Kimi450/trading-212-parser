@@ -1,0 +1,5 @@
+Action,Time (UTC),ISIN,Ticker,Name,No. of shares,Price / share,Currency (Price / share),Exchange rate,Result,Currency (Result),Total,Currency (Total),Withholding tax,Currency (Withholding tax),Stamp duty reserve tax,Currency (Stamp duty reserve tax),Notes,ID,Currency conversion fee,Currency (Currency conversion fee)
+buy,2024-01-01 10:00:00+00:00,,PART,"Bed and Breakfast Co",100,10,EUR,1,,"EUR",1000,"EUR",,,,,,TESTID,0,"EUR"
+sell,2024-03-01 10:00:00+00:00,,PART,"Bed and Breakfast Co",100,8,EUR,1,,"EUR",800,"EUR",,,,,,TESTID,0,"EUR"
+buy,2024-03-10 10:00:00+00:00,,PART,"Bed and Breakfast Co",40,9,EUR,1,,"EUR",360,"EUR",,,,,,TESTID,0,"EUR"
+sell,2024-05-01 10:00:00+00:00,,PART,"Bed and Breakfast Co",40,12,EUR,1,,"EUR",480,"EUR",,,,,,TESTID,0,"EUR"

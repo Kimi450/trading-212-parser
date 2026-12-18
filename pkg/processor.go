@@ -21,14 +21,17 @@ type Report struct {
 	SaleAggregatesData   map[int]trading212.StockSummary
 	LossAggregatesData   map[int]trading212.StockSummary
 	ProfitAggregatesData map[int]trading212.StockSummary
+	RestrictedLossesData map[int]trading212.StockSummary
 }
 
-// YearSummary holds the per-year results of processing one history file.
+// YearSummary holds the results for one tax year.
 type YearSummary struct {
 	SaleAggregates   trading212.StockSummary
 	ProfitAggregates trading212.StockSummary
 	LossAggregates   trading212.StockSummary
 	Profits          trading212.StockSummary
+	// losses from sales in this year restricted by the bed and breakfast rule
+	RestrictedLosses trading212.StockSummary
 }
 
 func getLog(logBundleBaseDir string, loggingLevel int) (logr.Logger, string, error) {
@@ -84,6 +87,7 @@ func processAllHistoryFiles(log logr.Logger, allowTickers, skipTickers []string,
 		SaleAggregatesData:   make(map[int]trading212.StockSummary),
 		LossAggregatesData:   make(map[int]trading212.StockSummary),
 		ProfitAggregatesData: make(map[int]trading212.StockSummary),
+		RestrictedLossesData: make(map[int]trading212.StockSummary),
 	}
 	bookkeeper := trading212.NewBookkeeper()
 
@@ -92,14 +96,28 @@ func processAllHistoryFiles(log logr.Logger, allowTickers, skipTickers []string,
 		return cmp.Compare(first.Year, second.Year)
 	})
 
+	var records []trading212.Record
 	for _, historyFile := range configData.HistoryFiles {
 		log.V(0).Info("processing file", "year", historyFile.Year, "path", historyFile.Path)
 
-		yearSummary, err := processHistoryFile(log, bookkeeper, historyFile, allowTickers, skipTickers)
+		fileRecords, err := readHistoryFile(log, historyFile, allowTickers, skipTickers)
 		if err != nil {
-			return summary, merry.Errorf("failed to process file (year %d, path %s): %w",
+			return summary, merry.Errorf("failed to read file (year %d, path %s): %w",
 				historyFile.Year, historyFile.Path, err)
 		}
+		records = append(records, fileRecords...)
+	}
+
+	// all files are merged before processing so rows need not be in time order,
+	// within or across files
+	if err := processRecords(log, bookkeeper, records); err != nil {
+		return summary, err
+	}
+
+	// summarize only after all files: a rebuy early in one year can restrict
+	// a loss from the end of the previous year
+	for _, historyFile := range configData.HistoryFiles {
+		yearSummary := summarizeYear(bookkeeper, historyFile.Year)
 
 		log.V(0).Info("summary",
 			"year", historyFile.Year,
@@ -121,57 +139,87 @@ func processAllHistoryFiles(log logr.Logger, allowTickers, skipTickers []string,
 			"profit aggregates", yearSummary.ProfitAggregates,
 		)
 
+		log.V(0).Info("summary",
+			"year", historyFile.Year,
+			"restricted losses", yearSummary.RestrictedLosses,
+		)
+
 		summary.ProfitsData[historyFile.Year] = yearSummary.Profits
 		summary.SaleAggregatesData[historyFile.Year] = yearSummary.SaleAggregates
 		summary.LossAggregatesData[historyFile.Year] = yearSummary.LossAggregates
 		summary.ProfitAggregatesData[historyFile.Year] = yearSummary.ProfitAggregates
+		summary.RestrictedLossesData[historyFile.Year] = yearSummary.RestrictedLosses
 	}
 	return summary, nil
 }
 
+func summarizeYear(bookkeeper trading212.BookKeeper, year int) YearSummary {
+	return YearSummary{
+		SaleAggregates:   bookkeeper.GetSaleAggregatesForYear(year),
+		ProfitAggregates: bookkeeper.GetProfitAggregatesForYear(year),
+		LossAggregates:   bookkeeper.GetLossAggregatesForYear(year),
+		Profits:          bookkeeper.GetProfitForYear(year),
+		RestrictedLosses: bookkeeper.GetRestrictedLossesForYear(year),
+	}
+}
+
 func processHistoryFile(log logr.Logger, bookkeeper trading212.BookKeeper,
 	historyFile config.HistoryFile,
-	allowTickers, skipTickers []string) (YearSummary, error) {
+	allowTickers, skipTickers []string) error {
+
+	records, err := readHistoryFile(log, historyFile, allowTickers, skipTickers)
+	if err != nil {
+		return err
+	}
+	return processRecords(log, bookkeeper, records)
+}
+
+// processRecords processes records in time order. The sort is stable, so rows
+// with equal times keep their input order.
+func processRecords(log logr.Logger, bookkeeper trading212.BookKeeper, records []trading212.Record) error {
+	slices.SortStableFunc(records, func(a, b trading212.Record) int {
+		return a.Time.Compare(b.Time)
+	})
+	for _, record := range records {
+		if err := bookkeeper.FindOrCreateEntryAndProcess(log, record.Ticker, record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readHistoryFile returns the file's records that pass the ticker filters, in file order.
+func readHistoryFile(log logr.Logger, historyFile config.HistoryFile,
+	allowTickers, skipTickers []string) ([]trading212.Record, error) {
 
 	file, err := os.Open(historyFile.Path)
 	if err != nil {
-		return YearSummary{}, merry.Errorf("failed to open file: %w", err)
+		return nil, merry.Errorf("failed to open file: %w", err)
 	}
 	defer file.Close()
 
-	// read csv values using csv.Reader
 	csvReader, err := trading212.NewScanner(file)
 	if err != nil {
-		return YearSummary{}, err
+		return nil, err
 	}
+	var records []trading212.Record
 	for csvReader.Scan() {
 		record, err := csvReader.ToRecord(log)
 		if err != nil {
-			return YearSummary{}, merry.Errorf("failed to process file: %w", err)
+			return nil, merry.Errorf("failed to process file: %w", err)
 		}
 
 		if len(skipTickers) > 0 && valueInList(record.Ticker, skipTickers) {
 			continue
 		}
-
 		if len(allowTickers) == 0 || valueInList(record.Ticker, allowTickers) {
-			err = bookkeeper.FindOrCreateEntryAndProcess(log, record.Ticker, record)
-			if err != nil {
-				return YearSummary{}, err
-			}
+			records = append(records, record)
 		}
 	}
-
 	if err := csvReader.Err(); err != nil {
-		return YearSummary{}, err
+		return nil, err
 	}
-
-	return YearSummary{
-		SaleAggregates:   bookkeeper.GetSaleAggregatesForYear(historyFile.Year),
-		ProfitAggregates: bookkeeper.GetProfitAggregatesForYear(historyFile.Year),
-		LossAggregates:   bookkeeper.GetLossAggregatesForYear(historyFile.Year),
-		Profits:          bookkeeper.GetProfitForYear(historyFile.Year),
-	}, nil
+	return records, nil
 }
 
 func valueInList(value string, list []string) bool {

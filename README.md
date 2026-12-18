@@ -1,6 +1,6 @@
 # Trading 212 Parser
 
-This parser should parse the buy/sell transactions from history files exported from Trading 212 to output the yearly Irish CGT liability (best effort/close enough basis) using the FIFO method to calculate profits.
+This parser should parse the buy/sell transactions from history files exported from Trading 212 to output the yearly Irish CGT liability (best effort/close enough basis) using the FIFO method to calculate profits, with the 4-week LIFO and loss ring-fence rules.
 
 **NOTE:** I take no responsibilty if this does not calculate your taxes correctly. Always consult a tax advisor for legal matters. 
 
@@ -8,7 +8,7 @@ This parser should parse the buy/sell transactions from history files exported f
 
 * Populate the `./configs/config.json` file with a map of `Year` to `Path` of the history file exported from Trading 212
     * The files MUST be compartmentalised into years
-    * The files contents MUST be ordered chronologically (each line is process with the history of previous lines - if not ordered, the transactions would not make sense)
+    * Rows may be in any order, within and across files: all rows are sorted by time before processing (rows with equal times keep their input order)
 * Run `go run cmd/main.go -config configs/config.json`
 * Run `go run cmd/main.go --help` for usage
 
@@ -17,6 +17,7 @@ The output text will show you your estimated tax liability for all the years.
 It follows
 - FIFO as a default mechanism
 - LIFO when a stock is sold after being bouth within the last 4 weeks (and taking FIFO when applicable in this case)
+- Losses on shares rebought within 4 weeks are ring-fenced (bed and breakfast rule, see the Notes)
 - Currency exchange fees are proportionally taken when needed (partial shares being sold)
 - Currency exchange losses are reflected in the transaction history itself by the vertue of everything being converted to Euros
     - This is to say that no specific provisions are made to handle these cases
@@ -48,6 +49,8 @@ For the calculation of gains:
     * If you sell `100` shares and rebuy `40` of them within 4 weeks (no more buys after that)
         * Loss from `100 - 40 = 60` shares can be offset as general allowable loss against any other CGT
         * Loss from the `40` shares rebought can only be offset against the sale of these `40` shares
+
+How the parser applies the 4-week loss rule, with worked examples, is in [docs/bed-and-breakfast.md](docs/bed-and-breakfast.md).
 
 ChatGPT was used to help understand the above as well, for context:
 
@@ -196,39 +199,17 @@ And from a call with Revenue as well, I understood the following:
 
 ## Notes
 
-### Ringfenced losses
+### Ring-fenced losses (bed and breakfast rule)
 
-Not going to implement ringfence of 4 weeks
+The 4-week loss restriction of TCA 1997 s.581(3) is applied: a loss on shares rebought within 4 weeks can only be offset against a gain on the rebought shares, and the output reports it as `RestrictedLosses`. How it works, the report fields and worked examples are in [docs/bed-and-breakfast.md](docs/bed-and-breakfast.md).
 
-As outlined in example 2 here: https://www.revenue.ie/en/gains-gifts-and-inheritance/transfering-an-asset/selling-or-disposing-of-shares.aspx (which is apparently not fully correct either)
-```
-Shares sold within four weeks of acquisition
-
-Shares bought and sold within a four-week period cannot be offset against other gains.
-
-You can only deduct the loss from a gain made on a subsequent disposal of same-class shares acquired within the four weeks.
-
-    Example 2
-
-    On 1 April 2017, both Jane and Kevin individually bought 3,000 ordinary shares in Abcee Ltd for €3,000.
-
-    They both then sold their shares on 14 April 2017 for €2,000, making a loss of €1,000.
-
-    Jane did not buy any more ordinary shares in Abcee Ltd within four weeks making the loss. She cannot set her loss against any gain she may make.
-
-    Kevin bought more ordinary shares in Abcee Ltd on 21 April 2017. If Kevin makes a gain on the disposal of these shares in the future, he can deduct his loss of €1,000.
-```
-
-From the Revenue correspondence, I also infer that if the loss can only be offset against gain on the same stock - then I can just chose to write off those losses and not use them to offset any profits (in effect paying more taxes for the sake of not haivng to deal with wash sales - which works in my case as it is meniscule).
-
-Reasons to not do this
-- Not really applicable for my datasets (manually checked)
-- Introducing this adds a lot of complexity with regards to how to handle the "pot" of losses that needs to be carried forward.
-    - which loss trades to use complex sales where LIFO and FIFO of diff lots with diff profits and losses are used
-    - coupling the above with the possibility of several wash sales in the same period all overlapping with one another where you end up needing to maintain a stack of loss "pots" where implications of the above calculation are unknown and further complicate things for me.
-    - I cannot reliably say it will work as expected or not and that is an inherint risk for me.
-
-Leaving it as a plain FIFO/LIFO parser is enough with manual intervention needed to CHECK and ACCOUNT for wash sales.
+**Use caution.** This is a best-effort implementation and the results can differ from what Revenue expects:
+- "Same class of shares" is approximated by ticker. A different ticker or ISIN for the same class is missed, and two classes under one ticker would be wrongly matched.
+- Each lot a sale is matched to (FIFO/LIFO) is treated as a separate disposal. The statute does not spell this out.
+- When one rebuy follows several losses, it is matched to the oldest loss first. The statute does not say which loss it applies to.
+- A loss from the last 4 weeks of your data can still be restricted by a rebuy that is not exported yet, so re-run with the latest data.
+- Spouses and civil partners (s.581(4)) are not modeled.
+- Check the output for your own trades, for example with `-v 1`, which logs every restriction, offset and forfeited loss, before relying on it.
 
 References:
 - https://www.reddit.com/r/irishpersonalfinance/comments/1gamjte/shares_cgt_calculations_with_their_caveats/

@@ -233,6 +233,9 @@ func TestProcessHistoryFileBedAndBreakfast(t *testing.T) {
 		// one sale hits a gain lot (+100) and a loss lot (-100); the loss lot is
 		// restricted by the rebuy even though the sale nets to 0
 		{"mixed lots in one sale", "../test-data/testdata-bed-and-breakfast-mixed-lots.csv", 100, 800, 100, 0, -100},
+		// rebuys smaller than the sale, rebought shares sold again (LIFO and FIFO),
+		// overlapping pending losses, a closed window and lot splits
+		{"multi round", "../test-data/testdata-bed-and-breakfast-multi-round.csv", 41, 2688, 241, -200, -252},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -304,6 +307,7 @@ func TestProcessHistoryFileUnorderedRows(t *testing.T) {
 		"../test-data/testdata-bed-and-breakfast-partial.csv",
 		"../test-data/testdata-bed-and-breakfast-day28.csv",
 		"../test-data/testdata-lifo-day28.csv",
+		"../test-data/testdata-bed-and-breakfast-multi-round.csv",
 	}
 	for _, path := range paths {
 		t.Run(filepath.Base(path), func(t *testing.T) {

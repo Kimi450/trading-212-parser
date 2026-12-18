@@ -1,0 +1,11 @@
+Action,Time (UTC),ISIN,Ticker,Name,No. of shares,Price / share,Currency (Price / share),Exchange rate,Result,Currency (Result),Total,Currency (Total),Withholding tax,Currency (Withholding tax),Stamp duty reserve tax,Currency (Stamp duty reserve tax),Notes,ID,Currency conversion fee,Currency (Currency conversion fee)
+buy,2024-01-01 00:00:00+00:00,,CPX,"Multi Round Co",30,50,EUR,1,,"EUR",1500,"EUR",,,,,,TESTID,0,"EUR"
+sell,2024-02-01 00:00:00+00:00,,CPX,"Multi Round Co",20,40,EUR,1,,"EUR",800,"EUR",,,,,,TESTID,0,"EUR"
+buy,2024-02-03 00:00:00+00:00,,CPX,"Multi Round Co",8,45,EUR,1,,"EUR",360,"EUR",,,,,,TESTID,0,"EUR"
+sell,2024-02-20 00:00:00+00:00,,CPX,"Multi Round Co",12,47,EUR,1,,"EUR",564,"EUR",,,,,,TESTID,0,"EUR"
+buy,2024-02-22 00:00:00+00:00,,CPX,"Multi Round Co",10,44,EUR,1,,"EUR",440,"EUR",,,,,,TESTID,0,"EUR"
+buy,2024-03-05 00:00:00+00:00,,CPX,"Multi Round Co",6,43,EUR,1,,"EUR",258,"EUR",,,,,,TESTID,0,"EUR"
+sell,2024-03-10 00:00:00+00:00,,CPX,"Multi Round Co",12,50,EUR,1,,"EUR",600,"EUR",,,,,,TESTID,0,"EUR"
+sell,2024-04-20 00:00:00+00:00,,CPX,"Multi Round Co",8,38,EUR,1,,"EUR",304,"EUR",,,,,,TESTID,0,"EUR"
+buy,2024-05-01 00:00:00+00:00,,CPX,"Multi Round Co",5,37,EUR,1,,"EUR",185,"EUR",,,,,,TESTID,0,"EUR"
+sell,2024-12-01 00:00:00+00:00,,CPX,"Multi Round Co",7,60,EUR,1,,"EUR",420,"EUR",,,,,,TESTID,0,"EUR"
